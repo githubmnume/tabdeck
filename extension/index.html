@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tab Out</title>
+  <title>Tab Deck</title>
 
   <!-- Google Fonts: Newsreader (for headings/numbers) + DM Sans (for body text) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -40,7 +40,7 @@
         </svg>
       </div>
       <div class="tab-cleanup-text">
-        You have <strong id="tabOutDupeCount"></strong> Tab Out tabs open. Keep just this one?
+        You have <strong id="tabOutDupeCount"></strong> Tab Deck tabs open. Keep just this one?
       </div>
     </div>
     <button class="tab-cleanup-btn" data-action="close-tabout-dupes">Close extras</button>
@@ -55,16 +55,27 @@
   <div class="dashboard-columns" id="dashboardColumns">
 
     <!-- LEFT COLUMN: Open tabs -->
-    <div class="active-section" id="openTabsSection" style="display:none">
-      <div class="section-header">
-        <h2 id="openTabsSectionTitle">Right now</h2>
-        <div class="section-line"></div>
-        <div class="section-count" id="openTabsSectionCount"></div>
+    <div class="active-section" id="openTabsColumn">
+      <div class="tab-search-row" id="tabSearchRow" style="display:none">
+        <input type="text" id="tabSearchInput" class="tab-search-input" placeholder="Search open tabs..." autocomplete="off">
+        <button type="button" class="tab-search-clear" data-action="clear-tab-search" title="Clear search">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+        </button>
       </div>
-      <div class="missions" id="openTabsMissions"></div>
+      <div class="open-tabs-inner" id="openTabsSection" style="display:none">
+        <div class="section-header">
+          <h2 id="openTabsSectionTitle">Right now</h2>
+          <div class="section-line"></div>
+          <div class="section-count" id="openTabsSectionCount"></div>
+        </div>
+        <div class="missions" id="openTabsMissions"></div>
+      </div>
     </div>
 
-    <!-- RIGHT COLUMN: Saved for Later checklist -->
+    <!-- RIGHT RAIL: saved for later + recently closed + activity -->
+    <aside class="side-column" id="sideColumn">
+
+    <!-- Saved for Later checklist -->
     <div class="deferred-column" id="deferredColumn" style="display:none">
       <div class="section-header">
         <h2>Saved for later</h2>
@@ -93,6 +104,54 @@
         </div>
       </div>
     </div>
+
+    <!-- RECENTLY CLOSED — Chrome's native recently-closed list -->
+    <div class="recent-column" id="recentColumn" style="display:none">
+      <div class="section-header">
+        <h2>Recently closed</h2>
+        <div class="section-line"></div>
+        <div class="section-count" id="recentCount"></div>
+        <button type="button" class="recent-restore-last" data-action="restore-last-session" title="Restore the most recently closed tab (Ctrl+Shift+T)">Restore last</button>
+      </div>
+      <div class="recent-list" id="recentList"></div>
+      <div class="recent-empty" id="recentEmpty" style="display:none">
+        Nothing closed recently.
+      </div>
+      <div class="recent-footer" id="recentFooter" style="display:none">
+        <button type="button" class="recent-restore-today" id="recentRestoreToday" data-action="restore-today-sessions"></button>
+      </div>
+    </div>
+
+    <!-- ACTIVITY — today + last 7 days (counted by background.js) -->
+    <div class="activity-section" id="activitySection" style="display:none">
+      <div class="section-header">
+        <h2>Activity</h2>
+        <div class="section-line"></div>
+      </div>
+      <div class="activity-stats">
+        <div class="stat">
+          <div class="stat-num" id="activityTodayOpened">—</div>
+          <div class="stat-label">Opened today</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num" id="activityTodayClosed">—</div>
+          <div class="stat-label">Closed today</div>
+        </div>
+        <div class="stat">
+          <div class="stat-num" id="activityOpenNow">—</div>
+          <div class="stat-label">Open now</div>
+        </div>
+      </div>
+      <div class="activity-chart" id="activityChart"></div>
+      <div class="activity-legend">
+        <span><i class="dot dot-opened"></i>Opened</span>
+        <span><i class="dot dot-closed"></i>Closed</span>
+        <span class="activity-total" id="activityTotal"></span>
+      </div>
+      <div class="activity-top" id="activityTopDomains"></div>
+    </div>
+
+    </aside><!-- end .side-column -->
 
   </div><!-- end .dashboard-columns -->
 

@@ -911,6 +911,26 @@ footer { animation: fadeUp 0.5s ease 0.65s both; }
   overflow-y: auto;
 }
 
+/* Right rail — stacks Saved for later, Recently closed, Activity */
+.side-column {
+  width: 280px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 32px;
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.side-column .deferred-column {
+  width: 100%;
+  position: static;
+  max-height: none;
+  overflow: visible;
+}
+
 /* On narrow screens, stack vertically */
 @media (max-width: 800px) {
   .dashboard-columns {
@@ -919,6 +939,12 @@ footer { animation: fadeUp 0.5s ease 0.65s both; }
   .deferred-column {
     width: 100%;
     position: static;
+  }
+  .side-column {
+    width: 100%;
+    position: static;
+    max-height: none;
+    overflow: visible;
   }
 }
 
@@ -1154,5 +1180,364 @@ footer { animation: fadeUp 0.5s ease 0.65s both; }
   font-size: 10px;
   color: var(--muted);
   opacity: 0.6;
+  flex-shrink: 0;
+}
+
+/* ================================================================
+   RECENTLY CLOSED — right rail section
+   ================================================================ */
+
+.recent-column {
+  width: 100%;
+}
+
+.recent-item {
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(154, 145, 138, 0.12);
+  animation: fadeUp 0.3s ease both;
+}
+
+.recent-item:last-child {
+  border-bottom: none;
+}
+
+.recent-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  line-height: 1.35;
+}
+
+.recent-open:hover .recent-title {
+  color: var(--accent-amber);
+  text-decoration: underline;
+}
+
+.recent-favicon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.recent-title {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+  transition: color 0.15s;
+}
+
+.recent-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 3px;
+  padding-left: 22px;
+}
+
+.recent-empty {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 8px 0;
+}
+
+/* ================================================================
+   ACTIVITY — today + last 7 days
+   ================================================================ */
+
+.activity-section {
+  width: 100%;
+}
+
+.activity-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0 16px;
+}
+
+.activity-stats .stat {
+  flex: 1;
+  text-align: center;
+}
+
+.activity-stats .stat-num {
+  font-size: 24px;
+}
+
+.activity-chart {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 2px 0;
+  border-bottom: 1px solid var(--warm-gray);
+}
+
+.activity-day {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.activity-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 56px;
+}
+
+.activity-bar {
+  width: 8px;
+  border-radius: 2px 2px 0 0;
+  transition: height 0.3s ease;
+}
+
+.activity-bar.bar-opened {
+  background: var(--status-active);
+}
+
+.activity-bar.bar-closed {
+  background: var(--accent-amber);
+  opacity: 0.75;
+}
+
+.activity-day-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding-top: 2px;
+}
+
+.activity-day.today .activity-day-label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.activity-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.activity-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.activity-legend .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot-opened {
+  background: var(--status-active);
+}
+
+.dot-closed {
+  background: var(--accent-amber);
+  opacity: 0.75;
+}
+
+.activity-total {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* ================================================================
+   OPEN TABS SEARCH
+   ================================================================ */
+
+.tab-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.tab-search-input {
+  flex: 1;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 15px;
+  color: var(--ink);
+  background: var(--card-bg);
+  border: 1px solid var(--warm-gray);
+  border-radius: 10px;
+  padding: 13px 16px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.tab-search-input:focus {
+  border-color: var(--accent-amber);
+  box-shadow: 0 2px 10px var(--shadow);
+}
+
+.tab-search-input::placeholder {
+  color: var(--muted);
+}
+
+.tab-search-clear {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--warm-gray);
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tab-search-clear:hover {
+  color: var(--ink);
+}
+
+.tab-search-clear svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ================================================================
+   RECENTLY CLOSED — restore actions + window groups
+   ================================================================ */
+
+.recent-restore-last {
+  font-family: 'DM Sans', sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent-amber);
+  background: none;
+  border: 1px solid rgba(200, 113, 58, 0.35);
+  border-radius: 999px;
+  padding: 3px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.recent-restore-last:hover {
+  background: var(--accent-amber);
+  color: #fff;
+}
+
+.recent-window-tag {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--accent-slate);
+  background: rgba(90, 107, 122, 0.12);
+  border-radius: 4px;
+  padding: 1px 5px;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+.recent-footer {
+  margin-top: 10px;
+}
+
+.recent-restore-today {
+  width: 100%;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--card-bg);
+  border: 1px solid var(--warm-gray);
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.recent-restore-today:hover {
+  border-color: var(--accent-amber);
+}
+
+/* ================================================================
+   SAVED FOR LATER — overdue items
+   ================================================================ */
+
+.deferred-item.stale .deferred-title {
+  color: var(--accent-rose);
+}
+
+.deferred-stale-badge {
+  color: var(--accent-rose);
+  font-weight: 600;
+}
+
+/* ================================================================
+   ACTIVITY — top sites today
+   ================================================================ */
+
+.activity-subtitle {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.activity-top {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(154, 145, 138, 0.12);
+}
+
+.activity-top:empty {
+  display: none;
+}
+
+.activity-domain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 0;
+}
+
+.activity-domain-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.activity-domain-count {
+  font-size: 11px;
+  color: var(--muted);
   flex-shrink: 0;
 }

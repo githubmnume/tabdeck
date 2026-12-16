@@ -1,91 +1,97 @@
-# Tab Out
+# Tab Deck
 
-**Keep tabs on your tabs.**
+> 🗂️ 一个 Chrome 新标签页扩展：把当前打开的标签页按域名分组成仪表盘，让你随时看清、批量收掉失控的标签。
 
-Tab Out is a Chrome extension that replaces your new tab page with a dashboard of everything you have open. Tabs are grouped by domain, with homepages (Gmail, X, LinkedIn, etc.) pulled into their own group. Close tabs with a satisfying swoosh + confetti.
+**Tab Deck** 是 [zarazhangrui/tab-out](https://github.com/zarazhangrui/tab-out) 的二次开发版本，基于原项目 **Tab Out** 增强而来。感谢原作者 [@zarazhangrui](https://x.com/zarazhangrui) 的出色工作 —— 分组卡片、关闭特效、稍后处理等核心设计均来自原版，本项目在其基础上做了功能扩展与界面调整。
 
-No server. No account. No external API calls. Just a Chrome extension.
-
----
-
-## Install with a coding agent
-
-Send your coding agent (Claude Code, Codex, etc.) this repo and say **"install this"**:
-
-```
-https://github.com/zarazhangrui/tab-out
-```
-
-The agent will walk you through it. Takes about 1 minute.
+**原则不变**：无服务器、无账号、100% 本地运行（仅 favicon 与字体走公开 CDN），数据永远不离开你的浏览器。
 
 ---
 
-## Features
+## ✨ 相比原版的新增 / 改动
 
-- **See all your tabs at a glance** on a clean grid, grouped by domain
-- **Homepages group** pulls Gmail inbox, X home, YouTube, LinkedIn, GitHub homepages into one card
-- **Close tabs with style** with swoosh sound + confetti burst
-- **Duplicate detection** flags when you have the same page open twice, with one-click cleanup
-- **Click any tab to jump to it** across windows, no new tab opened
-- **Save for later** bookmark tabs to a checklist before closing them
-- **Localhost grouping** shows port numbers next to each tab so you can tell your vibe coding projects apart
-- **Expandable groups** show the first 8 tabs with a clickable "+N more"
-- **100% local** your data never leaves your machine
-- **Pure Chrome extension** no server, no Node.js, no npm, no setup beyond loading the extension
+| 功能 | 说明 |
+|------|------|
+| 🔍 **标签搜索** | 按标题 / URL 实时过滤打开的标签，`Esc` 一键清空 |
+| 🕘 **Recently closed** | 最近关闭的标签与整窗恢复：单条恢复、"Restore last"（≈ `Ctrl+Shift+T`）、一键恢复今天关闭的全部；失效会话自动清理 |
+| 📊 **Activity 活跃度** | 今日打开 / 关闭标签数、当前打开数、近 7 天迷你柱状图、今日打开最多的域名 Top 3（由 service worker 统计，存 `chrome.storage.local`，保留 30 天） |
+| 📌 **固定标签保护** | 按域名批量关闭、Close all、去重一律跳过 pinned 标签，不会误关 |
+| 🧹 **聚焦标签管理** | 移除快捷导航区，让新标签页专注于"管住打开的标签" |
+
+继承自原版：域名分组、主页（Gmail / X / GitHub 等）单独归组、重复标签检测、稍后处理清单（含归档与搜索）、关闭音效 + 彩纸动画。
 
 ---
 
-## Manual Setup
+## 📸 截图
 
-**1. Clone the repo**
+| 仪表盘 | 标签搜索 |
+|--------|----------|
+| ![Tab Deck dashboard](docs/screenshots/dashboard.png) | ![Tab search](docs/screenshots/search.png) |
+
+| 最近关闭 | 活跃度 |
+|----------|--------|
+| ![Recently closed](docs/screenshots/recently-closed.png) | ![Activity](docs/screenshots/activity.png) |
+
+---
+
+## 📦 安装
+
+**1. 克隆仓库**
 
 ```bash
-git clone https://github.com/zarazhangrui/tab-out.git
+git clone https://github.com/githubmnume/tabdeck.git
+cd tabdeck
 ```
 
-**2. Load the Chrome extension**
+**2. 加载扩展**
 
-1. Open Chrome and go to `chrome://extensions`
-2. Enable **Developer mode** (top-right toggle)
-3. Click **Load unpacked**
-4. Navigate to the `extension/` folder inside the cloned repo and select it
+1. 打开 Chrome，进入 `chrome://extensions`
+2. 开启右上角 **开发者模式**
+3. 点击 **加载已解压的扩展程序**，选择仓库中的 `extension/` 文件夹
 
-**3. Open a new tab**
+**3. 打开一个新标签页**
 
-You'll see Tab Out.
+你会看到 Tab Deck。
 
 ---
 
-## How it works
+## 🎯 怎么用
 
 ```
-You open a new tab
-  -> Tab Out shows your open tabs grouped by domain
-  -> Homepages (Gmail, X, etc.) get their own group at the top
-  -> Click any tab title to jump to it
-  -> Close groups you're done with (swoosh + confetti)
-  -> Save tabs for later before closing them
+你打开一个新标签页
+  -> 所有打开的标签按域名分组成卡片，主页类站点单独归组
+  -> 搜索框按标题 / URL 实时过滤
+  -> 点击任意标签跳转；点 × 单独关闭；点 "Close all N tabs" 收掉整组
+  -> 重复标签会被标记，一键保留一份
+  -> 关之前可以把标签收进 "Saved for later" 稍后处理
+  -> 关错了？右栏 Recently closed 里一条或整窗恢复
+  -> Activity 面板告诉你今天开关了多少标签、最常打开哪些站点
 ```
 
-Everything runs inside the Chrome extension. No external server, no API calls, no data sent anywhere. Saved tabs are stored in `chrome.storage.local`.
+一切运行在扩展内部：无服务器、无 API 调用、无数据上传。Saved for later 与 Activity 统计存储在 `chrome.storage.local`。
 
 ---
 
-## Tech stack
+## 🛠 技术栈
 
-| What | How |
-|------|-----|
-| Extension | Chrome Manifest V3 |
-| Storage | chrome.storage.local |
-| Sound | Web Audio API (synthesized, no files) |
-| Animations | CSS transitions + JS confetti particles |
-
----
-
-## License
-
-MIT
+| 项目 | 技术 |
+|------|------|
+| 扩展 | Chrome Manifest V3 |
+| 存储 | `chrome.storage.local` |
+| 音效 | Web Audio API（合成，无音频文件） |
+| 动画 | CSS 过渡 + JS 彩纸粒子 |
 
 ---
 
-Built by [Zara](https://x.com/zarazhangrui)
+## 🙏 致谢
+
+- 原项目 [tab-out](https://github.com/zarazhangrui/tab-out) 与作者 [Zara](https://x.com/zarazhangrui) —— 本仓库的全部核心交互均基于原版二次开发
+- 也参考了社区二创版本 [EvanTop/TabOut](https://github.com/EvanTop/TabOut) 的思路
+
+欢迎 Issue / PR。
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 Zara Zhang（原版）与 Tab Deck 贡献者（二次开发部分）。

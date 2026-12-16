@@ -60,6 +60,93 @@ async function updateBadge() {
   }
 }
 
+// ─── Activity stats (today + last 7 days) ─────────────────────────────────────
+//
+// Every opened/closed real-web tab bumps a counter for today, stored in
+// chrome.storage.local under activityStats.days[YYYY-MM-DD]. The dashboard
+// reads it to draw the Activity panel. Keeps the last 30 days.
+
+const ACTIVITY_KEY = 'activityStats';
+const ACTIVITY_KEEP_DAYS = 30;
+
+// Which tabs count as "real" pages (same rule as the badge).
+function isInternalUrl(url) {
+  return (
+    !url ||
+    url.startsWith('chrome://') ||
+    url.startsWith('chrome-extension://') ||
+    url.startsWith('about:') ||
+    url.startsWith('edge://') ||
+    url.startsWith('brave://')
+  );
+}
+
+function activityDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+// Serialize storage updates so rapid tab events don't clobber each other.
+let activityQueue = Promise.resolve();
+
+function recordActivity(field, url = '') {
+  activityQueue = activityQueue.then(async () => {
+    try {
+      const today = activityDateKey();
+      const stored = await chrome.storage.local.get(ACTIVITY_KEY);
+      const days = (stored[ACTIVITY_KEY] && stored[ACTIVITY_KEY].days) || {};
+      const entry = days[today] || { opened: 0, closed: 0 };
+      entry[field] = (entry[field] || 0) + 1;
+
+      // Per-domain opened counts (feeds the "top sites today" list)
+      if (field === 'opened' && url) {
+        try {
+          const hostname = new URL(url).hostname.replace(/^www\./, '');
+          if (!entry.domains) entry.domains = {};
+          entry.domains[hostname] = (entry.domains[hostname] || 0) + 1;
+        } catch {
+          // ignore malformed URLs
+        }
+      }
+
+      days[today] = entry;
+
+      const recentKeys = Object.keys(days).sort().slice(-ACTIVITY_KEEP_DAYS);
+      const pruned = {};
+      for (const key of recentKeys) pruned[key] = days[key];
+
+      await chrome.storage.local.set({ [ACTIVITY_KEY]: { days: pruned } });
+    } catch {
+      // Stats are best-effort; never break tab tracking over them.
+    }
+  }).catch(() => {});
+}
+
+// Tab ids already counted as opened, so URL updates don't double-count.
+const realTabIds = new Set();
+
+function countTabOpenedIfNew(tabId, url) {
+  if (realTabIds.has(tabId) || isInternalUrl(url)) return;
+  realTabIds.add(tabId);
+  recordActivity('opened', url);
+}
+
+// On service-worker restart, adopt tabs that are already open without
+// counting them as new opens (they'll still count when closed).
+async function hydrateRealTabIds() {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const t of tabs) {
+      const url = t.url || t.pendingUrl || '';
+      if (!isInternalUrl(url)) realTabIds.add(t.id);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 // ─── Event listeners ──────────────────────────────────────────────────────────
 
 // Update badge when the extension is first installed
@@ -73,21 +160,29 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 // Update badge whenever a tab is opened
-chrome.tabs.onCreated.addListener(() => {
+chrome.tabs.onCreated.addListener((tab) => {
   updateBadge();
+  if (tab) {
+    const url = tab.url || tab.pendingUrl || '';
+    if (url) countTabOpenedIfNew(tab.id, url);
+  }
 });
 
 // Update badge whenever a tab is closed
-chrome.tabs.onRemoved.addListener(() => {
+chrome.tabs.onRemoved.addListener((tabId) => {
   updateBadge();
+  if (realTabIds.delete(tabId)) recordActivity('closed');
 });
 
 // Update badge when a tab's URL changes (e.g. navigating to/from chrome://)
-chrome.tabs.onUpdated.addListener(() => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   updateBadge();
+  const url = (tab && tab.url) || changeInfo.url || '';
+  if (url) countTabOpenedIfNew(tabId, url);
 });
 
 // ─── Initial run ─────────────────────────────────────────────────────────────
 
 // Run once immediately when the service worker first loads
+hydrateRealTabIds();
 updateBadge();

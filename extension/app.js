@@ -45,6 +45,7 @@ async function fetchOpenTabs() {
       title:    t.title,
       windowId: t.windowId,
       active:   t.active,
+      pinned:   !!t.pinned,
       // Flag Tab Out's own pages so we can detect duplicate new tabs
       isTabOut: t.url === newtabUrl || t.url === 'chrome://newtab/',
     }));
@@ -81,6 +82,7 @@ async function closeTabsByUrls(urls) {
   const allTabs = await chrome.tabs.query({});
   const toClose = allTabs
     .filter(tab => {
+      if (tab.pinned) return false; // pinned tabs are protected from batch close
       const tabUrl = tab.url || '';
       if (tabUrl.startsWith('file://') && exactUrls.has(tabUrl)) return true;
       try {
@@ -104,7 +106,7 @@ async function closeTabsExact(urls) {
   if (!urls || urls.length === 0) return;
   const urlSet = new Set(urls);
   const allTabs = await chrome.tabs.query({});
-  const toClose = allTabs.filter(t => urlSet.has(t.url)).map(t => t.id);
+  const toClose = allTabs.filter(t => !t.pinned && urlSet.has(t.url)).map(t => t.id);
   if (toClose.length > 0) await chrome.tabs.remove(toClose);
   await fetchOpenTabs();
 }
@@ -156,12 +158,15 @@ async function closeDuplicateTabs(urls, keepOne = true) {
   for (const url of urls) {
     const matching = allTabs.filter(t => t.url === url);
     if (keepOne) {
-      const keep = matching.find(t => t.active) || matching[0];
+      // Prefer keeping a pinned copy, then the active one, then the first
+      const keep = matching.find(t => t.pinned) || matching.find(t => t.active) || matching[0];
       for (const tab of matching) {
-        if (tab.id !== keep.id) toClose.push(tab.id);
+        if (tab.id !== keep.id && !tab.pinned) toClose.push(tab.id);
       }
     } else {
-      for (const tab of matching) toClose.push(tab.id);
+      for (const tab of matching) {
+        if (!tab.pinned) toClose.push(tab.id);
+      }
     }
   }
 
@@ -961,16 +966,23 @@ async function renderDeferredColumn() {
  * renderDeferredItem(item)
  *
  * Builds HTML for one active checklist item: checkbox, title link,
- * domain, time ago, dismiss button.
+ * domain, time ago, dismiss button. Items older than DEFERRED_STALE_DAYS
+ * are flagged as overdue.
  */
+const DEFERRED_STALE_DAYS = 7;
+
 function renderDeferredItem(item) {
   let domain = '';
   try { domain = new URL(item.url).hostname.replace(/^www\./, ''); } catch {}
   const faviconUrl = `https://www.google.com/s2/favicons?domain=${domain}&sz=16`;
   const ago = timeAgo(item.savedAt);
+  const ageDays = item.savedAt
+    ? Math.floor((Date.now() - new Date(item.savedAt).getTime()) / 86400000)
+    : 0;
+  const stale = ageDays >= DEFERRED_STALE_DAYS;
 
   return `
-    <div class="deferred-item" data-deferred-id="${item.id}">
+    <div class="deferred-item${stale ? ' stale' : ''}" data-deferred-id="${item.id}">
       <input type="checkbox" class="deferred-checkbox" data-action="check-deferred" data-deferred-id="${item.id}">
       <div class="deferred-info">
         <a href="${item.url}" target="_blank" rel="noopener" class="deferred-title" title="${(item.title || '').replace(/"/g, '&quot;')}">
@@ -979,6 +991,7 @@ function renderDeferredItem(item) {
         <div class="deferred-meta">
           <span>${domain}</span>
           <span>${ago}</span>
+          ${stale ? `<span class="deferred-stale-badge">${ageDays}d overdue</span>` : ''}
         </div>
       </div>
       <button class="deferred-dismiss" data-action="dismiss-deferred" data-deferred-id="${item.id}" title="Dismiss">
@@ -1001,6 +1014,274 @@ function renderArchiveItem(item) {
       </a>
       <span class="archive-item-date">${ago}</span>
     </div>`;
+}
+
+
+/* ----------------------------------------------------------------
+   RECENTLY CLOSED — from chrome.sessions
+   ---------------------------------------------------------------- */
+
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const RECENT_CLOSED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isInternalPageUrl(url) {
+  return (
+    !url ||
+    url.startsWith('chrome://') ||
+    url.startsWith('chrome-extension://') ||
+    url.startsWith('about:') ||
+    url.startsWith('edge://') ||
+    url.startsWith('brave://')
+  );
+}
+
+/**
+ * fetchRecentlyClosed()
+ *
+ * Reads Chrome's native recently-closed list (tabs + windows) via chrome.sessions.
+ * Returns up to 10 fresh entries, skipping internal pages and stale
+ * sessions older than RECENT_CLOSED_MAX_AGE_MS (those usually fail restore).
+ * Window entries restore all their tabs at once.
+ */
+async function fetchRecentlyClosed() {
+  if (!chrome.sessions || !chrome.sessions.getRecentlyClosed) return [];
+  try {
+    const sessions = await chrome.sessions.getRecentlyClosed({ maxResults: 25 });
+    const now = Date.now();
+    const items = [];
+    for (const s of sessions) {
+      if (items.length >= 10) break;
+
+      // Session.lastModified is milliseconds in Chrome; guard for seconds too
+      const rawModified = s.lastModified || now;
+      const modifiedMs = rawModified < 1e12 ? rawModified * 1000 : rawModified;
+      if (now - modifiedMs > RECENT_CLOSED_MAX_AGE_MS) continue;
+
+      if (s.tab && s.tab.url && !isInternalPageUrl(s.tab.url)) {
+        items.push({
+          type: 'tab',
+          sessionId: s.tab.sessionId,
+          url: s.tab.url,
+          title: s.tab.title || s.tab.url,
+          lastModified: modifiedMs,
+        });
+      } else if (s.window && Array.isArray(s.window.tabs) && s.window.tabs.length > 0) {
+        const realTabs = s.window.tabs.filter(t => t.url && !isInternalPageUrl(t.url));
+        if (realTabs.length === 0) continue;
+        items.push({
+          type: 'window',
+          sessionId: s.window.sessionId,
+          url: realTabs[0].url,
+          title: realTabs[0].title || realTabs[0].url,
+          tabCount: s.window.tabs.length,
+          lastModified: modifiedMs,
+        });
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * renderRecentColumn()
+ *
+ * Renders the "Recently closed" right-rail section.
+ */
+async function renderRecentColumn() {
+  const column    = document.getElementById('recentColumn');
+  const list      = document.getElementById('recentList');
+  const countEl   = document.getElementById('recentCount');
+  const footer    = document.getElementById('recentFooter');
+  const footerBtn = document.getElementById('recentRestoreToday');
+  if (!column || !list) return;
+
+  const items = await fetchRecentlyClosed();
+  if (items.length === 0) {
+    column.style.display = 'none';
+    return;
+  }
+
+  column.style.display = 'block';
+  if (countEl) countEl.textContent = `${items.length}`;
+
+  list.innerHTML = items.map(item => {
+    let domain = '';
+    try { domain = new URL(item.url).hostname.replace(/^www\./, ''); } catch {}
+    const faviconUrl = domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=16` : '';
+    const modifiedMs = item.lastModified < 1e12 ? item.lastModified * 1000 : item.lastModified;
+    const ago = timeAgo(modifiedMs);
+    const safeTitle = escapeHtml(item.title || item.url);
+    const windowTag = item.type === 'window'
+      ? `<span class="recent-window-tag">${item.tabCount} tab${item.tabCount !== 1 ? 's' : ''}</span>`
+      : '';
+    return `
+      <div class="recent-item">
+        <button class="recent-open" data-action="restore-session" data-session-id="${escapeHtml(item.sessionId)}" title="${safeTitle}">
+          ${faviconUrl ? `<img src="${faviconUrl}" alt="" class="recent-favicon" onerror="this.style.display='none'">` : ''}
+          <span class="recent-title">${windowTag}${safeTitle}</span>
+        </button>
+        <div class="recent-meta">
+          <span>${escapeHtml(domain)}</span>
+          <span>${ago}</span>
+        </div>
+      </div>`;
+  }).join('');
+
+  // "Restore all from today" — every entry closed since local midnight
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const todayCount = items.filter(it => {
+    const ms = it.lastModified < 1e12 ? it.lastModified * 1000 : it.lastModified;
+    return ms >= startOfToday.getTime();
+  }).length;
+  if (footer && footerBtn) {
+    if (todayCount > 0) {
+      footerBtn.textContent = `Restore all from today (${todayCount})`;
+      footer.style.display = 'block';
+    } else {
+      footer.style.display = 'none';
+    }
+  }
+}
+
+
+/* ----------------------------------------------------------------
+   ACTIVITY — today + last 7 days (written by background.js)
+   ---------------------------------------------------------------- */
+
+const ACTIVITY_STORAGE_KEY = 'activityStats';
+
+function localDateKey(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * renderActivitySection()
+ *
+ * Shows today's opened/closed counts, the current open-tab count,
+ * and a 7-day mini bar chart from chrome.storage.local.
+ */
+async function renderActivitySection() {
+  const section = document.getElementById('activitySection');
+  if (!section) return;
+
+  let days = {};
+  try {
+    const stored = await chrome.storage.local.get(ACTIVITY_STORAGE_KEY);
+    days = (stored[ACTIVITY_STORAGE_KEY] && stored[ACTIVITY_STORAGE_KEY].days) || {};
+  } catch {
+    days = {};
+  }
+
+  const today = new Date();
+  const todayKey = localDateKey(today);
+  const todayEntry = days[todayKey] || { opened: 0, closed: 0 };
+
+  let openNow = 0;
+  try {
+    const allTabs = await chrome.tabs.query({});
+    openNow = allTabs.filter(t => {
+      const url = t.url || '';
+      return (
+        url &&
+        !url.startsWith('chrome://') &&
+        !url.startsWith('chrome-extension://') &&
+        !url.startsWith('about:') &&
+        !url.startsWith('edge://') &&
+        !url.startsWith('brave://')
+      );
+    }).length;
+  } catch {
+    openNow = getRealTabs().length;
+  }
+
+  const setNum = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  setNum('activityTodayOpened', todayEntry.opened || 0);
+  setNum('activityTodayClosed', todayEntry.closed || 0);
+  setNum('activityOpenNow', openNow);
+
+  // Build the last 7 days, oldest first
+  const week = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = localDateKey(d);
+    const entry = days[key] || { opened: 0, closed: 0 };
+    week.push({
+      key,
+      label: d.toLocaleDateString('en-US', { weekday: 'narrow' }),
+      opened: entry.opened || 0,
+      closed: entry.closed || 0,
+    });
+  }
+
+  const maxVal = Math.max(1, ...week.map(d => Math.max(d.opened, d.closed)));
+  const chart = document.getElementById('activityChart');
+  if (chart) {
+    chart.innerHTML = week.map(d => {
+      const openH = d.opened > 0 ? Math.max(6, Math.round((d.opened / maxVal) * 100)) : 0;
+      const closeH = d.closed > 0 ? Math.max(6, Math.round((d.closed / maxVal) * 100)) : 0;
+      const isToday = d.key === todayKey;
+      return `
+        <div class="activity-day${isToday ? ' today' : ''}" title="${d.key}: ${d.opened} opened, ${d.closed} closed">
+          <div class="activity-bars">
+            <div class="activity-bar bar-opened" style="height:${openH}%"></div>
+            <div class="activity-bar bar-closed" style="height:${closeH}%"></div>
+          </div>
+          <div class="activity-day-label">${d.label}</div>
+        </div>`;
+    }).join('');
+  }
+
+  const weekOpened = week.reduce((s, d) => s + d.opened, 0);
+  const weekClosed = week.reduce((s, d) => s + d.closed, 0);
+  const totalEl = document.getElementById('activityTotal');
+  if (totalEl) totalEl.textContent = `7d: ${weekOpened} opened · ${weekClosed} closed`;
+
+  const topEl = document.getElementById('activityTopDomains');
+  if (topEl) {
+    const domainCounts = todayEntry.domains || {};
+    const top = Object.entries(domainCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+    topEl.innerHTML = top.length
+      ? `<div class="activity-subtitle">Top sites today</div>` +
+        top.map(([host, count]) => `
+          <div class="activity-domain-row">
+            <span class="activity-domain-name">${escapeHtml(host)}</span>
+            <span class="activity-domain-count">${count}</span>
+          </div>`).join('')
+      : '';
+  }
+
+  section.style.display = 'block';
+}
+
+
+/* ----------------------------------------------------------------
+   OPEN TABS SEARCH — filter the domain cards live
+   ---------------------------------------------------------------- */
+
+let tabSearchQuery = '';
+let tabSearchTimer = null;
+
+function scheduleOpenTabsRender() {
+  clearTimeout(tabSearchTimer);
+  tabSearchTimer = setTimeout(() => { renderStaticDashboard(); }, 150);
 }
 
 
@@ -1029,6 +1310,15 @@ async function renderStaticDashboard() {
   // --- Fetch tabs ---
   await fetchOpenTabs();
   const realTabs = getRealTabs();
+
+  // --- Apply open-tabs search filter (title or URL) ---
+  const searchQuery = tabSearchQuery.trim().toLowerCase();
+  const visibleTabs = searchQuery
+    ? realTabs.filter(t => ((t.title || '') + ' ' + (t.url || '')).toLowerCase().includes(searchQuery))
+    : realTabs;
+
+  const tabSearchRow = document.getElementById('tabSearchRow');
+  if (tabSearchRow) tabSearchRow.style.display = realTabs.length > 0 ? 'flex' : 'none';
 
   // --- Group tabs by domain ---
   // Landing pages (Gmail inbox, Twitter home, etc.) get their own special group
@@ -1087,7 +1377,7 @@ async function renderStaticDashboard() {
     } catch { return null; }
   }
 
-  for (const tab of realTabs) {
+  for (const tab of visibleTabs) {
     try {
       if (isLandingPage(tab.url)) {
         landingTabs.push(tab);
@@ -1154,7 +1444,18 @@ async function renderStaticDashboard() {
     openTabsMissionsEl.innerHTML = domainGroups.map(g => renderDomainCard(g)).join('');
     openTabsSection.style.display = 'block';
   } else if (openTabsSection) {
-    openTabsSection.style.display = 'none';
+    if (searchQuery) {
+      // Keep the section + search box visible with a clear empty message
+      if (openTabsSectionTitle) openTabsSectionTitle.textContent = 'Open tabs';
+      if (openTabsSectionCount) openTabsSectionCount.textContent = '0 matches';
+      openTabsMissionsEl.innerHTML = `
+        <div class="missions-empty-state">
+          <div class="empty-title">No open tabs match “${escapeHtml(tabSearchQuery.trim())}”.</div>
+        </div>`;
+      openTabsSection.style.display = 'block';
+    } else {
+      openTabsSection.style.display = 'none';
+    }
   }
 
   // --- Footer stats ---
@@ -1164,8 +1465,10 @@ async function renderStaticDashboard() {
   // --- Check for duplicate Tab Out tabs ---
   checkTabOutDupes();
 
-  // --- Render "Saved for Later" column ---
+  // --- Render right rail: saved for later, recently closed, activity ---
   await renderDeferredColumn();
+  await renderRecentColumn();
+  await renderActivitySection();
 }
 
 async function renderDashboard() {
@@ -1188,6 +1491,17 @@ document.addEventListener('click', async (e) => {
 
   const action = actionEl.dataset.action;
 
+  // ---- Clear the open-tabs search ----
+  if (action === 'clear-tab-search') {
+    const input = document.getElementById('tabSearchInput');
+    if (input) input.value = '';
+    tabSearchQuery = '';
+    const clearBtn = document.querySelector('.tab-search-clear');
+    if (clearBtn) clearBtn.style.display = 'none';
+    scheduleOpenTabsRender();
+    return;
+  }
+
   // ---- Close duplicate Tab Out tabs ----
   if (action === 'close-tabout-dupes') {
     await closeTabOutDupes();
@@ -1198,7 +1512,66 @@ document.addEventListener('click', async (e) => {
       banner.style.opacity = '0';
       setTimeout(() => { banner.style.display = 'none'; banner.style.opacity = '1'; }, 400);
     }
-    showToast('Closed extra Tab Out tabs');
+    showToast('Closed extra Tab Deck tabs');
+    return;
+  }
+
+  // ---- Restore a recently closed tab or window ----
+  if (action === 'restore-session') {
+    const sessionId = actionEl.dataset.sessionId;
+    if (!sessionId || !chrome.sessions) return;
+    try {
+      await chrome.sessions.restore(sessionId);
+    } catch (err) {
+      console.warn('[tab-out] Could not restore session:', err);
+      showToast('That session has expired');
+      // Drop the dead entry by re-reading Chrome's current list
+      await renderRecentColumn();
+      return;
+    }
+    showToast('Restored');
+    await renderDashboard();
+    return;
+  }
+
+  // ---- Restore the most recently closed tab/window (Ctrl+Shift+T) ----
+  if (action === 'restore-last-session') {
+    if (!chrome.sessions) return;
+    try {
+      await chrome.sessions.restore();
+    } catch (err) {
+      console.warn('[tab-out] Could not restore last session:', err);
+      showToast('Nothing to restore');
+      await renderRecentColumn();
+      return;
+    }
+    showToast('Restored last closed');
+    await renderDashboard();
+    return;
+  }
+
+  // ---- Restore everything closed since midnight ----
+  if (action === 'restore-today-sessions') {
+    if (!chrome.sessions) return;
+    const items = await fetchRecentlyClosed();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayItems = items.filter(it => {
+      const ms = it.lastModified < 1e12 ? it.lastModified * 1000 : it.lastModified;
+      return ms >= startOfToday.getTime();
+    });
+
+    let restored = 0;
+    for (const it of todayItems) {
+      try {
+        await chrome.sessions.restore(it.sessionId);
+        restored++;
+      } catch {
+        // Skip expired entries and keep going
+      }
+    }
+    showToast(restored ? `Restored ${restored} from today` : 'Nothing to restore');
+    await renderDashboard();
     return;
   }
 
@@ -1352,6 +1725,8 @@ document.addEventListener('click', async (e) => {
     // Landing pages and custom groups (whose domain key isn't a real hostname)
     // must use exact URL matching to avoid closing unrelated tabs
     const useExact  = group.domain === '__landing-pages__' || !!group.label;
+    const hadPinned = group.tabs.some(t => t.pinned);
+    const closedCount = group.tabs.filter(t => !t.pinned).length;
 
     if (useExact) {
       await closeTabsExact(urls);
@@ -1359,7 +1734,7 @@ document.addEventListener('click', async (e) => {
       await closeTabsByUrls(urls);
     }
 
-    if (card) {
+    if (card && !hadPinned) {
       playCloseSound();
       animateCardOut(card);
     }
@@ -1369,7 +1744,13 @@ document.addEventListener('click', async (e) => {
     if (idx !== -1) domainGroups.splice(idx, 1);
 
     const groupLabel = group.domain === '__landing-pages__' ? 'Homepages' : (group.label || friendlyDomain(group.domain));
-    showToast(`Closed ${urls.length} tab${urls.length !== 1 ? 's' : ''} from ${groupLabel}`);
+    showToast(`Closed ${closedCount} tab${closedCount !== 1 ? 's' : ''} from ${groupLabel}${hadPinned ? ' (pinned kept)' : ''}`);
+
+    if (hadPinned) {
+      // Re-render so the pinned tabs left behind stay visible
+      await renderDashboard();
+      return;
+    }
 
     const statTabs = document.getElementById('statTabs');
     if (statTabs) statTabs.textContent = openTabs.length;
@@ -1414,8 +1795,9 @@ document.addEventListener('click', async (e) => {
 
   // ---- Close ALL open tabs ----
   if (action === 'close-all-open-tabs') {
+    const hasPinned = openTabs.some(t => t.pinned);
     const allUrls = openTabs
-      .filter(t => t.url && !t.url.startsWith('chrome') && !t.url.startsWith('about:'))
+      .filter(t => t.url && !t.pinned && !t.url.startsWith('chrome') && !t.url.startsWith('about:'))
       .map(t => t.url);
     await closeTabsByUrls(allUrls);
     playCloseSound();
@@ -1428,7 +1810,12 @@ document.addEventListener('click', async (e) => {
       animateCardOut(c);
     });
 
-    showToast('All tabs closed. Fresh start.');
+    if (hasPinned) {
+      showToast('Closed unpinned tabs. Pinned kept.');
+      setTimeout(() => renderDashboard(), 600);
+    } else {
+      showToast('All tabs closed. Fresh start.');
+    }
     return;
   }
 });
@@ -1445,11 +1832,33 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// ---- Archive search — filter archived items as user types ----
-document.addEventListener('input', async (e) => {
+// ---- Open-tabs search — filter the dashboard as user types ----
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'tabSearchInput') {
+    tabSearchQuery = e.target.value;
+    const clearBtn = document.querySelector('.tab-search-clear');
+    if (clearBtn) clearBtn.style.display = tabSearchQuery.trim() ? 'flex' : 'none';
+    scheduleOpenTabsRender();
+    return;
+  }
   if (e.target.id !== 'archiveSearch') return;
+  filterArchiveSearch(e.target.value);
+});
 
-  const q = e.target.value.trim().toLowerCase();
+// ---- Keyboard: Escape clears tab search ----
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && e.target.id === 'tabSearchInput') {
+    e.target.value = '';
+    tabSearchQuery = '';
+    const clearBtn = document.querySelector('.tab-search-clear');
+    if (clearBtn) clearBtn.style.display = 'none';
+    scheduleOpenTabsRender();
+  }
+});
+
+// ---- Archive search — filter archived items as user types ----
+async function filterArchiveSearch(value) {
+  const q = String(value || '').trim().toLowerCase();
   const archiveList = document.getElementById('archiveList');
   if (!archiveList) return;
 
@@ -1473,10 +1882,24 @@ document.addEventListener('input', async (e) => {
   } catch (err) {
     console.warn('[tab-out] Archive search failed:', err);
   }
-});
+}
 
 
 /* ----------------------------------------------------------------
    INITIALIZE
    ---------------------------------------------------------------- */
+
+// Keep Activity fresh when background.js records new tab events
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes[ACTIVITY_STORAGE_KEY]) {
+    renderActivitySection();
+  }
+});
+
+// Refresh right rail when switching back to this tab
+window.addEventListener('focus', () => {
+  renderRecentColumn();
+  renderActivitySection();
+});
+
 renderDashboard();
